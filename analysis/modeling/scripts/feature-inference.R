@@ -7,12 +7,17 @@ library(gridExtra)
 library(furrr)
 library(loo)
 
-utils_loc <- c("R/utils/plotting-utils.R", "R/utils/utils.R")
+# Root path
+path_root = dirname(dirname(rstudioapi::getSourceEditorContext()$path))
+
+utils_loc <- c(paste0(path_root,"/utils/plotting-utils.R"), 
+               paste0(path_root,"/utils/utils.R"))
 walk(utils_loc, source)
 
 
 # Load Data and Preprocess Them -------------------------------------------
 
+setwd(path_root)
 tbl_both <- readRDS(file = "data/infpro_task-cat_beh/tbl_both.RDS")
 tbl_train <- readRDS(file = "data/infpro_task-cat_beh/tbl_train.RDS")
 tbl_transfer <- readRDS(file = "data/infpro_task-cat_beh/tbl_transfer.RDS")
@@ -27,78 +32,20 @@ l_pars_tf <- list(
 )
 
 
+model_ids <- unique(tbl_train$participant)
+model_ids <- setNames(model_ids, sub("^sub_", "", model_ids))
 
-# example using category learning training stimuli ------------------------
+tbl_completion_prep <- read_csv("data/infpro_task-cat_beh/behavior-inference_data.csv") %>%
+  filter(representation == "prototype") %>%
+  rename(cuedim = cue_dim, respdim = resp_dim, resp_i = resp_val) %>%
+  mutate(participant = unname(model_ids[as.character(participant)])) %>%
+  arrange(run, block) %>%
+  group_by(participant, category, cuedim, cue_val, respdim) %>%
+  mutate(rep = row_number()) %>%
+  ungroup()
 
-p_id <- 101
-file_loc_gcm <- str_c("data/infpro_task-cat_beh/models/gcm-model-", p_id, ".RDS")
-file_loc_gaussian <- str_c(
-  "data/infpro_task-cat_beh/models/gaussian-model-", p_id, ".RDS"
-)
-m_gcm <- readRDS(file_loc_gcm)
-m_pt <- readRDS(file_loc_gaussian)
-post_c <- m_gcm$draws(variables = "c", format = "df") %>% as_tibble()
-post_pts <- m_pt$draws(variables = c("mu1", "mu2"), format = "df")
-
-
-tbl_train %>% group_by(participant, d1i, d2i, category) %>%
-  count()
-# all category A and category B stimuli were seen 17 times during training
-# we can therefore use all distinct category exemplars only once
-# when computing similarities towards within-category exemplars as 17 cancels out
-
-# all the exemplars observed during training that can be referred to in memory
-l_tbl_exemplars <- tbl_train %>% 
-  mutate(category = fct_recode(category, B = "C", C = "B")) %>%
-  filter(participant == p_id) %>%
-  group_by(category, d1i_z, d2i_z) %>%
-  count() %>% select(-n) %>%
-  split(.$category)
-
-# just uses cat learn training data to get a set of inference cues
-# has to be replaced once completion data are available
-# as exemplars will contain the cue from one dimension
-# plus a fine grid over plausible category values from the second dimension
-
-l_tbl_lookup <- map2(
-  l_tbl_exemplars, names(l_tbl_exemplars),
-  ~ crossing(
-    category = ..2,
-    d1i_z = c(unique(..1$d1i_z), seq(min(..1$d1i_z), max(..1$d1i_z), by = .1)),
-    d2i_z = c(unique(..1$d2i_z), seq(min(..1$d2i_z), max(..1$d2i_z), by = .1))
-  )
-)
-
-# iterate over A & C categories aka target categories
-ids_cat <- c("A", "C")
-# iterate over cue dimensions
-ids_dim <- c("d1i_z", "d2i_z")
-tbl_cat_dim <- crossing(i_cat = ids_cat, i_dim = ids_dim)
-
-l_closest <- pmap(
-  tbl_cat_dim, 
-  max_sim_responses, 
-  post_c = post_c,
-  l_tbl_lookup = l_tbl_lookup,
-  l_tbl_exemplars = l_tbl_exemplars
-)
-tbl_closest <- reduce(l_closest, rbind)
-tbl_closest$d1i_z * sd_d1i + mean_d1i
-
-
-
-# implementation using empirical inference data ---------------------------
-
-
-tbl_completion_prep <- read_csv(file = "data/infpro_task-cat_beh/sub-all_task-inf_beh-distances.csv")
-cols_required <- c(
-  "participant", "category", "rep", "cuedim", "cue_val",
-  "respdim", "resp_i", "representation", "distance"
-)
-tbl_completion <- tbl_completion_prep[, cols_required] %>%
-  group_by(participant, category, cuedim, respdim, cue_val, rep) %>%
-  filter(representation == "prototype_phys") %>% ungroup() %>%
-  select(-representation)
+tbl_completion <- tbl_completion_prep %>%
+  select(participant, category, rep, cuedim, cue_val, respdim, resp_i, distance)
 
 n_workers_available <- parallel::detectCores()
 plan(multisession, workers = n_workers_available - 2)
@@ -120,9 +67,8 @@ l_results_gcm <- future_map(
   .progress = TRUE
 )
 
-# ok
+
 l_gcm_results <- map(l_results_gcm, "result")
-# not ok
 map(l_results_gcm, "error") %>% reduce(c)
 saveRDS(l_gcm_results, file = "data/infpro_task-cat_beh/inference-gcm-based.RDS")
 
@@ -161,7 +107,10 @@ ggplot(tbl_gcm_results %>% filter(category == "A"), aes(resp_i, group = cuedim))
   facet_grid(cuedim ~ cue_val)
 
 
-tbl_lookup <- map(l_gcm_results, "tbl_lookup") %>% reduce(rbind)
+tbl_lookup <- map(l_gcm_results, "tbl_lookup") %>%
+  reduce(rbind) %>%
+  mutate(participant = as.integer(sub("^sub_", "", participant)))
+
 write.csv(tbl_lookup, "data/infpro_task-cat_beh/gcm-inference-distances.csv")
 
 # plot heat maps for some exemplary participants
@@ -224,20 +173,10 @@ l_results_gaussian <- future_map(
   .progress = TRUE
 )
 
-# ok
 l_gaussian_results <- map(l_results_gaussian, "result")
-# not ok
 map(l_results_gaussian, "error") %>% reduce(c)
 saveRDS(l_gaussian_results, file = "data/infpro_task-cat_beh/inference-gaussian-based.RDS")
 
-
-# do a few checks
-p_id <- 101
-l_posteriors <- load_parameter_posteriors(p_id)
-post_gaussian <- l_posteriors$gaussian
-post_gaussian <- post_gaussian %>% rename(`mu2[1]` = `mu2[3]`, `mu2[3]` = `mu2[1]`) %>% select(-c(.chain, .iteration, .draw, `mu1[2]`, `mu2[2]`))
-post_gaussian_mns <- apply(post_gaussian, 2, mean)
-post_gaussian_mns * 2.72 + 5.5
 
 tbl_gaussian_results <- map(l_gaussian_results, "tbl_empirical") %>% reduce(rbind)
 tbl_gaussian_results <- tbl_gaussian_results %>%
@@ -276,5 +215,8 @@ ggplot(tbl_gaussian_results %>% filter(category == "A"), aes(resp_i, group = cue
   facet_grid(cuedim ~ cue_val)
 
 
-tbl_lookup <- map(l_gaussian_results, "tbl_lookup") %>% reduce(rbind)
+tbl_lookup <- map(l_gaussian_results, "tbl_lookup") %>%
+  reduce(rbind) %>%
+  mutate(participant = as.integer(sub("^sub_", "", participant)))
+
 write.csv(tbl_lookup, "data/infpro_task-cat_beh/gaussian-inference-distances.csv")
