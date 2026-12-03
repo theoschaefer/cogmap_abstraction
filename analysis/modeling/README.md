@@ -9,16 +9,16 @@ We fit the two models as Bayesian models in the R statistics environment using t
 Two of the used packages cannot be installed from CRAN:
 
 - First, install cmdstanr using these instructions: https://mc-stan.org/cmdstanr/articles/cmdstanr.html
-- Second, pull the following github repo: https://github.com/MirkoTh/rutils and install the package from source or use the devtool package and install rtools as follows: devtools::install("your-selected-path\\rutils")
+- Second, clone `rutils` and install the local package with `devtools::install("path/to/rutils")`. [rutils repository](https://github.com/MirkoTh/rutils)
 
-Download the files called "behavior-categorisation-train_data.csv" and "behavior-categorisation-transfer_data" within the zip file "behavior.zip" available at Zenodo (10.5281/zenodo.22809081). Create a folder called "data" on in the modeling folder and copy the downloaded files to that folder.
+Download `behavior-categorisation-train_data.csv` and `behavior-categorisation-transfer_data.csv` from `behavior.zip`. Copy both CSVs into `analysis/modeling/data/`. [Zenodo data archive](https://doi.org/10.5281/zenodo.22809081)
 
 ### Fitting the Categorization Models
 
-Run the file /scripts/fit-all-participants.R
+Run `analysis/modeling/scripts/fit-all-participants.R`.
 
 ### Comparing Predictions of the Two Categorization Models for the Feature Inference Task
 
-Run the file /scripts/feature-inference.R
+Copy `behavior-inference_data.csv` from `behavior.zip` into `analysis/modeling/data/infpro_task-cat_beh/`. Then run `analysis/modeling/scripts/feature-inference.R`.
 
 It generates a lookup table with distance values for both gaussian prototype and GCM exemplar models which can be converted to prototype and exemplar proximity values for the behavioral analysis.
